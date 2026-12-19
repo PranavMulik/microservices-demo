@@ -43,11 +43,13 @@ import (
 )
 
 const (
-	listenPort  = "5050"
-	usdCurrency = "USD"
+	listenPort       = "5050"
+	usdCurrency      = "USD"
+	emptyCartMessage = "Your shopping cart is empty. Please add an item before checkout."
 )
 
 var log *logrus.Logger
+var errEmptyCart = errors.New(emptyCartMessage)
 
 func init() {
 	log = logrus.New()
@@ -237,6 +239,9 @@ func (cs *checkoutService) PlaceOrder(ctx context.Context, req *pb.PlaceOrderReq
 
 	prep, err := cs.prepareOrderItemsAndShippingQuoteFromCart(ctx, req.UserId, req.UserCurrency, req.Address)
 	if err != nil {
+		if errors.Is(err, errEmptyCart) {
+			return nil, status.Error(codes.FailedPrecondition, emptyCartMessage)
+		}
 		return nil, status.Errorf(codes.Internal, err.Error())
 	}
 
@@ -298,6 +303,9 @@ func (cs *checkoutService) prepareOrderItemsAndShippingQuoteFromCart(ctx context
 	if err != nil {
 		return out, fmt.Errorf("cart failure: %+v", err)
 	}
+	if !hasCartItems(cartItems) {
+		return out, errEmptyCart
+	}
 	orderItems, err := cs.prepOrderItems(ctx, cartItems, userCurrency)
 	if err != nil {
 		return out, fmt.Errorf("failed to prepare order: %+v", err)
@@ -315,6 +323,15 @@ func (cs *checkoutService) prepareOrderItemsAndShippingQuoteFromCart(ctx context
 	out.cartItems = cartItems
 	out.orderItems = orderItems
 	return out, nil
+}
+
+func hasCartItems(items []*pb.CartItem) bool {
+	for _, item := range items {
+		if item.GetQuantity() > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (cs *checkoutService) quoteShipping(ctx context.Context, address *pb.Address, items []*pb.CartItem) (*pb.Money, error) {
